@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Water Quality Monitoring System — ESP32 Dashboard</title>
+
+  <!-- Font chữ hiện đại từ Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Thư viện Chart.js qua CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- File CSS giao diện -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-container">
+    <!-- ==================== HEADER ==================== -->
+    <header class="header">
+      <div class="header-brand">
+        <div class="brand-icon" aria-hidden="true">
+          <!-- Biểu tượng giọt nước SVG -->
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Water Quality Monitoring System</h1>
+          <p class="brand-subtitle">ESP32 IoT Dashboard &bull; Cảm biến TDS (V0) &amp; Nhiệt độ (V1)</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <!-- Đèn báo trạng thái kết nối Online / Offline -->
+        <div id="connectionBadge" class="status-badge status-offline" role="status" aria-live="polite">
+          <span class="status-dot"></span>
+          <span id="connectionText">Offline</span>
+        </div>
+
+        <!-- Nút gạt Chế độ Giả lập (Mock Data) -->
+        <label class="mock-toggle" for="mockModeToggle" title="Bật để tự sinh dữ liệu mẫu mỗi 2 giây mà không cần mạch ESP32">
+          <span class="mock-toggle-label">Chế độ Giả lập (Mock Data)</span>
+          <span class="switch">
+            <input type="checkbox" id="mockModeToggle" />
+            <span class="slider"></span>
+          </span>
+        </label>
+      </div>
+    </header>
+
+    <!-- ==================== MAIN CONTENT ==================== -->
+    <main class="main-content">
+      <!-- 1. Khu vực hiển thị chỉ số Real-time (2 Card lớn) -->
+      <section class="metrics-grid" aria-label="Chỉ số thời gian thực">
+        <!-- Card 1: Chỉ số TDS -->
+        <article id="tdsCard" class="metric-card tds-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-icon tds-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 2v7.31" />
+                  <path d="M14 9.3V1.99" />
+                  <path d="M8.5 2h7" />
+                  <path d="M14 9.3a6.5 6.5 0 1 1-4 0" />
+                </svg>
+              </span>
+              <div>
+                <h2 class="card-title">Chỉ số TDS</h2>
+                <span class="card-pin">Blynk Virtual Pin: V0</span>
+              </div>
+            </div>
+            <span id="tdsStatusBadge" class="alert-pill pill-neutral">Đang chờ...</span>
+          </div>
+
+          <div class="card-value-row">
+            <span id="tdsValue" class="metric-value">--</span>
+            <span class="metric-unit">ppm</span>
+          </div>
+
+          <div class="card-footer">
+            <div class="threshold-legend">
+              <span class="legend-item"><i class="dot dot-safe"></i>&lt; 300 An toàn</span>
+              <span class="legend-item"><i class="dot dot-warn"></i>300–600 Cảnh báo</span>
+              <span class="legend-item"><i class="dot dot-danger"></i>&gt; 600 Nguy hiểm</span>
+            </div>
+            <span id="tdsUpdatedAt" class="updated-time">Cập nhật: --:--:--</span>
+          </div>
+        </article>
+
+        <!-- Card 2: Nhiệt độ nước -->
+        <article id="tempCard" class="metric-card temp-card">
+          <div class="card-header">
+            <div class="card-title-group">
+              <span class="card-icon temp-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z" />
+                </svg>
+              </span>
+              <div>
+                <h2 class="card-title">Nhiệt độ nước</h2>
+                <span class="card-pin">Blynk Virtual Pin: V1</span>
+              </div>
+            </div>
+            <span id="tempStatusBadge" class="alert-pill pill-info">Ổn định</span>
+          </div>
+
+          <div class="card-value-row">
+            <span id="tempValue" class="metric-value">--</span>
+            <span class="metric-unit">&deg;C</span>
+          </div>
+
+          <div class="card-footer">
+            <div class="threshold-legend">
+              <span class="legend-item">Ngưỡng tham khảo: <strong>20&deg;C &ndash; 32&deg;C</strong></span>
+            </div>
+            <span id="tempUpdatedAt" class="updated-time">Cập nhật: --:--:--</span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 2. Khu vực Biểu đồ thời gian thực (Live Chart) -->
+      <section class="charts-grid" aria-label="Biểu đồ thời gian thực">
+        <!-- Biểu đồ TDS -->
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Biểu đồ TDS theo thời gian thực</h3>
+              <p class="panel-subtitle">Hiển thị tối đa 20 mốc thời gian gần nhất (ppm)</p>
+            </div>
+            <span class="chart-tag tag-tds">Live &bull; 2s</span>
+          </div>
+          <div class="chart-wrapper">
+            <canvas id="tdsChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Biểu đồ Nhiệt độ -->
+        <div class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Biểu đồ Nhiệt độ nước theo thời gian thực</h3>
+              <p class="panel-subtitle">Hiển thị tối đa 20 mốc thời gian gần nhất (&deg;C)</p>
+            </div>
+            <span class="chart-tag tag-temp">Live &bull; 2s</span>
+          </div>
+          <div class="chart-wrapper">
+            <canvas id="tempChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Bảng lịch sử & Xuất dữ liệu CSV -->
+      <section class="panel history-panel" aria-label="Lịch sử đo chất lượng nước">
+        <div class="panel-header history-header">
+          <div>
+            <h3 class="panel-title">Lịch sử đo dữ liệu</h3>
+            <p class="panel-subtitle">
+              Tổng số bản ghi: <strong id="historyCount">0</strong>
+            </p>
+          </div>
+          <div class="history-actions">
+            <button id="clearHistoryBtn" type="button" class="btn btn-secondary">
+              Xóa lịch sử
+            </button>
+            <button id="exportCsvBtn" type="button" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              Xuất file CSV
+            </button>
+          </div>
+        </div>
+
+        <div class="table-container">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Thời gian</th>
+                <th>TDS (ppm)</th>
+                <th>Nhiệt độ (&deg;C)</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody">
+              <tr class="empty-row">
+                <td colspan="5">Chưa có dữ liệu đo. Đang chờ tín hiệu từ cảm biến...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== FOOTER ==================== -->
+    <footer class="footer">
+      <p>Water Quality Monitoring System &bull; ESP32 + Blynk Cloud &bull; Tự động cập nhật mỗi 2 giây</p>
+    </footer>
+  </div>
+
+  <!-- File JavaScript xử lý dữ liệu & biểu đồ -->
+  <script src="app.js"></script>
+</body>
+</html>
