@@ -33,14 +33,14 @@
 const BLYNK_AUTH_TOKEN = "mPSfigBRoyEOkorDaPZQgJFPId0A5x1q";
 
 /** Máy chủ Blynk (đổi thành "sgp1.blynk.cloud", "ny3.blynk.cloud"... nếu tài khoản thuộc server khu vực) */
-const BLYNK_SERVER = "blynk.cloud";
+const BLYNK_SERVER = "sgp1.blynk.cloud";
 
 /** Chân ảo đã cấu hình trên ESP32 */
 const PIN_TDS = "V0"; // TDS (ppm)
 const PIN_TEMP = "V1"; // Nhiệt độ (°C)
 
 /** Kiểm tra thêm ESP32 có đang online trên Blynk không (endpoint isHardwareConnected) */
-const CHECK_HARDWARE_CONNECTED = true;
+const CHECK_HARDWARE_CONNECTED = false;
 
 const TOKEN_PLACEHOLDER = "YOUR_BLYNK_AUTH_TOKEN_HERE";
 
