@@ -30,7 +30,7 @@
  * → sao chép giá trị BLYNK_AUTH_TOKEN và dán vào giữa hai dấu ngoặc kép.
  * Khi chưa điền, Dashboard tự khởi động ở chế độ Mock Data.
  */
-const BLYNK_AUTH_TOKEN = "YOUR_BLYNK_AUTH_TOKEN_HERE";
+const BLYNK_AUTH_TOKEN = "mPSfigBRoyEOkorDaPZQgJFPId0A5x1q";
 
 /** Máy chủ Blynk (đổi thành "sgp1.blynk.cloud", "ny3.blynk.cloud"... nếu tài khoản thuộc server khu vực) */
 const BLYNK_SERVER = "blynk.cloud";
