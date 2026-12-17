@@ -35,9 +35,10 @@ const BLYNK_AUTH_TOKEN = "mPSfigBRoyEOkorDaPZQgJFPId0A5x1q";
 /** Máy chủ Blynk (đổi thành "sgp1.blynk.cloud", "ny3.blynk.cloud"... nếu tài khoản thuộc server khu vực) */
 const BLYNK_SERVER = "sgp1.blynk.cloud";
 
-/** Chân ảo đã cấu hình trên ESP32 */
-const PIN_TDS = "V0"; // TDS (ppm)
-const PIN_TEMP = "V1"; // Nhiệt độ (°C)
+/** Chân ảo đã cấu hình trên ESP32 (viết thường đúng chuẩn Blynk HTTP API) */
+const PIN_TDS = "v0"; // TDS (ppm)
+const PIN_TEMP = "v1"; // Nhiệt độ (°C)
+const PIN_TURB = "v2"; // Độ đục / Turbidity (NTU, số nguyên 0–3000)
 
 /** Kiểm tra thêm ESP32 có đang online trên Blynk không (endpoint isHardwareConnected) */
 const CHECK_HARDWARE_CONNECTED = false;
@@ -56,7 +57,7 @@ const CONFIG = Object.freeze({
   TEMP_WARN_MARGIN: 1.5, // Cảnh báo "gần ngưỡng" khi nhiệt độ ≥ (tối đa − 1.5°C)
   TEMP_BAR_MIN: 10, // Giá trị đầu thanh mức nhiệt độ
   MOCK_FAULT_PROBABILITY: 0.02, // Xác suất Mock sinh lỗi cảm biến để test nhật ký
-  SENSOR_RANGE: { TDS_MAX: 5000, TEMP_MIN: 0, TEMP_MAX: 85 },
+  SENSOR_RANGE: { TDS_MAX: 5000, TURB_MAX: 3000, TEMP_MIN: 0, TEMP_MAX: 85 },
   STORAGE_KEYS: { SETTINGS: "wqd.settings.v2", MODE: "wqd.mode.v2" },
 });
 
@@ -64,6 +65,8 @@ const CONFIG = Object.freeze({
 const DEFAULT_SETTINGS = Object.freeze({
   tdsWarn: 300,
   tdsMax: 600,
+  turbWarn: 100,
+  turbMax: 500,
   tempMax: 32,
   soundEnabled: false,
 });
@@ -71,8 +74,9 @@ const DEFAULT_SETTINGS = Object.freeze({
 /** Nhãn & màu cho từng mức trạng thái */
 const LEVEL_RANK = { safe: 0, warning: 1, danger: 2 };
 const LEVEL_COLORS = { safe: "#22c55e", warning: "#f5b301", danger: "#ff4d4f" };
-const SERIES_COLORS = { tds: "#38bdf8", temp: "#fb923c" };
+const SERIES_COLORS = { tds: "#38bdf8", turb: "#2dd4bf", temp: "#fb923c" };
 const TDS_LABELS = { safe: "An toàn", warning: "Cảnh báo", danger: "Nguy hiểm" };
+const TURB_LABELS = { safe: "An toàn", warning: "Cảnh báo", danger: "Nguy hiểm" };
 const TEMP_LABELS = { safe: "Bình thường", warning: "Gần ngưỡng", danger: "Vượt ngưỡng" };
 const OVERALL_LABELS = { safe: "An toàn", warning: "Cảnh báo", danger: "Nguy hiểm" };
 const LOG_LEVELS = {
@@ -156,18 +160,18 @@ const state = {
   lastLatencyMs: null,
   connection: null, // "online" | "stale" | "offline"
   faults: new Map(), // Lỗi đang hoạt động (chống ghi trùng nhật ký)
-  levels: { tds: null, temp: null }, // Mức hiện tại để phát hiện chuyển ngưỡng
+  levels: { tds: null, turb: null, temp: null }, // Mức hiện tại để phát hiện chuyển ngưỡng
   lastReading: null,
   chartPaused: false,
   chartBuffer: [],
   sessionStartedAt: null,
-  stats: { tds: createStat(), temp: createStat() },
+  stats: { tds: createStat(), turb: createStat(), temp: createStat() },
   history: [],
   recordSeq: 0,
   logCount: 0,
   alertCount: 0,
   audioCtx: null,
-  mock: { tds: 240, trend: 1, temp: 26.8 },
+  mock: { tds: 240, trend: 1, turb: 85, turbTrend: 1, temp: 26.8 },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -179,6 +183,16 @@ const dom = {
   latencyText: $("latencyText"),
   clockText: $("clockText"),
   modeButtons: document.querySelectorAll(".mode-btn"),
+
+  statusBanner: $("statusBanner"),
+  overallBadge: $("overallBadge"),
+  overallDetail: $("overallDetail"),
+  ruleTdsWarn: $("ruleTdsWarn"),
+  ruleTdsWarn2: $("ruleTdsWarn2"),
+  ruleTdsMax: $("ruleTdsMax"),
+  ruleTurbWarn: $("ruleTurbWarn"),
+  ruleTurbWarn2: $("ruleTurbWarn2"),
+  ruleTurbMax: $("ruleTurbMax"),
 
   wqiCard: $("wqiCard"),
   wqiBadge: $("wqiBadge"),
@@ -198,6 +212,18 @@ const dom = {
   tdsStatAvg: $("tdsStatAvg"),
   tdsUpdated: $("tdsUpdated"),
 
+  turbCard: $("turbCard"),
+  turbBadge: $("turbBadge"),
+  turbValue: $("turbValue"),
+  turbBar: $("turbBar"),
+  turbMarker: $("turbMarker"),
+  turbWarnLabel: $("turbWarnLabel"),
+  turbMaxLabel: $("turbMaxLabel"),
+  turbStatMin: $("turbStatMin"),
+  turbStatMax: $("turbStatMax"),
+  turbStatAvg: $("turbStatAvg"),
+  turbUpdated: $("turbUpdated"),
+
   tempCard: $("tempCard"),
   tempBadge: $("tempBadge"),
   tempValue: $("tempValue"),
@@ -212,6 +238,10 @@ const dom = {
   tempUpdated: $("tempUpdated"),
 
   liveChart: $("liveChart"),
+  turbChart: $("turbChart"),
+  turbChartWarnText: $("turbChartWarnText"),
+  turbChartMaxText: $("turbChartMaxText"),
+  turbChartPausedBadge: $("turbChartPausedBadge"),
   chartWindowText: $("chartWindowText"),
   sessionStartText: $("sessionStartText"),
   sessionSamples: $("sessionSamples"),
@@ -223,6 +253,8 @@ const dom = {
   settingsForm: $("settingsForm"),
   inputTdsWarn: $("inputTdsWarn"),
   inputTdsMax: $("inputTdsMax"),
+  inputTurbWarn: $("inputTurbWarn"),
+  inputTurbMax: $("inputTurbMax"),
   inputTempMax: $("inputTempMax"),
   soundToggle: $("soundToggle"),
   testSoundBtn: $("testSoundBtn"),
@@ -256,9 +288,9 @@ async function fetchWithTimeout(url, timeoutMs) {
 }
 
 /**
- * Lấy V0 (TDS) và V1 (Nhiệt độ) từ Blynk Cloud trong 1 request:
- *   GET https://{BLYNK_SERVER}/external/api/get?token={TOKEN}&V0&V1  →  {"V0": 250, "V1": 27.5}
- * Kèm kiểm tra ESP32 online:
+ * Lấy v0 (TDS), v1 (Nhiệt độ) và v2 (Độ đục NTU) từ Blynk Cloud trong 1 request:
+ *   GET https://{BLYNK_SERVER}/external/api/get?token={TOKEN}&v0&v1&v2  →  {"v0": 250, "v1": 27.5, "v2": 85}
+ * Kèm kiểm tra ESP32 online (khi bật CHECK_HARDWARE_CONNECTED):
  *   GET https://{BLYNK_SERVER}/external/api/isHardwareConnected?token={TOKEN}  →  true | false
  */
 async function fetchBlynkData() {
@@ -270,7 +302,9 @@ async function fetchBlynkData() {
   const token = encodeURIComponent(BLYNK_AUTH_TOKEN.trim());
   const startedAt = performance.now();
 
-  const requests = [fetchWithTimeout(`${base}/get?token=${token}&${PIN_TDS}&${PIN_TEMP}`, CONFIG.FETCH_TIMEOUT_MS)];
+  const requests = [
+    fetchWithTimeout(`${base}/get?token=${token}&${PIN_TDS}&${PIN_TEMP}&${PIN_TURB}`, CONFIG.FETCH_TIMEOUT_MS),
+  ];
   if (CHECK_HARDWARE_CONNECTED) {
     requests.push(fetchWithTimeout(`${base}/isHardwareConnected?token=${token}`, CONFIG.FETCH_TIMEOUT_MS));
   }
@@ -287,7 +321,14 @@ async function fetchBlynkData() {
   }
 
   const data = await dataRes.json();
-  return { raw: { tds: data[PIN_TDS], temp: data[PIN_TEMP] }, latencyMs };
+  return {
+    raw: {
+      tds: data[PIN_TDS] ?? data.V0 ?? data.v0,
+      temp: data[PIN_TEMP] ?? data.V1 ?? data.v1,
+      turb: data[PIN_TURB] ?? data.V2 ?? data.v2,
+    },
+    latencyMs,
+  };
 }
 
 /**
@@ -306,12 +347,28 @@ function generateMockData() {
   else if (Math.random() < 0.1) m.trend *= -1;
 
   m.tds = clamp(m.tds + m.trend * step * (0.4 + Math.random()) + (Math.random() - 0.5) * step * 0.6, 0, s.tdsMax * 1.4);
+
+  // Random walk mượt cho Độ đục (NTU) đi qua cả 3 ngưỡng (<100, 100-500, >500)
+  const turbLow = s.turbWarn * 0.4;
+  const turbHigh = s.turbMax * 1.25;
+  const turbStep = Math.max(8, (s.turbMax - s.turbWarn) / 10);
+
+  if (m.turb > turbHigh) m.turbTrend = -1;
+  else if (m.turb < turbLow) m.turbTrend = 1;
+  else if (Math.random() < 0.12) m.turbTrend *= -1;
+
+  m.turb = clamp(
+    m.turb + m.turbTrend * turbStep * (0.4 + Math.random()) + (Math.random() - 0.5) * turbStep * 0.7,
+    0,
+    CONFIG.SENSOR_RANGE.TURB_MAX
+  );
+
   m.temp = clamp(m.temp + (Math.random() - 0.48) * 0.6, s.tempMax - 10, s.tempMax + 2);
 
-  const raw = { tds: Math.round(m.tds), temp: round1(m.temp) };
+  const raw = { tds: Math.round(m.tds), turb: Math.round(m.turb), temp: round1(m.temp) };
 
   if (Math.random() < CONFIG.MOCK_FAULT_PROBABILITY) {
-    const faults = [{ tds: NaN }, { tds: -15 }, { temp: -127 }];
+    const faults = [{ tds: NaN }, { tds: -15 }, { turb: NaN }, { turb: -10 }, { temp: -127 }];
     Object.assign(raw, faults[Math.floor(Math.random() * faults.length)]);
   }
   return { raw, latencyMs: null };
@@ -323,15 +380,21 @@ function generateMockData() {
 
 /** Trả về giá trị đã chuẩn hóa và thông báo lỗi riêng cho từng cảm biến */
 function validateReading(raw) {
-  const { TDS_MAX, TEMP_MIN, TEMP_MAX } = CONFIG.SENSOR_RANGE;
+  const { TDS_MAX, TURB_MAX, TEMP_MIN, TEMP_MAX } = CONFIG.SENSOR_RANGE;
   const tds = toNumber(raw.tds);
+  const turb = toNumber(raw.turb);
   const temp = toNumber(raw.temp);
-  const result = { tds: NaN, temp: NaN, tdsError: null, tempError: null };
+  const result = { tds: NaN, turb: NaN, temp: NaN, tdsError: null, turbError: null, tempError: null };
 
   if (!Number.isFinite(tds)) result.tdsError = "Cảm biến TDS trả về giá trị không hợp lệ (NaN/rỗng)";
   else if (tds < 0) result.tdsError = `Cảm biến TDS trả về giá trị âm (${tds} ppm) – kiểm tra đầu dò`;
   else if (tds > TDS_MAX) result.tdsError = `TDS vượt dải đo cảm biến (${tds} > ${TDS_MAX} ppm)`;
   else result.tds = Math.round(tds);
+
+  if (!Number.isFinite(turb)) result.turbError = "Cảm biến độ đục trả về giá trị không hợp lệ (NaN/rỗng)";
+  else if (turb < 0) result.turbError = `Cảm biến độ đục trả về giá trị âm (${turb} NTU) – kiểm tra cảm biến`;
+  else if (turb > TURB_MAX) result.turbError = `Độ đục vượt dải đo cảm biến (${turb} > ${TURB_MAX} NTU)`;
+  else result.turb = Math.round(turb);
 
   if (!Number.isFinite(temp)) result.tempError = "Cảm biến nhiệt độ trả về giá trị không hợp lệ (NaN/rỗng)";
   else if (temp === -127) result.tempError = "DS18B20 mất kết nối (trả về -127 °C) – kiểm tra dây tín hiệu";
@@ -339,7 +402,7 @@ function validateReading(raw) {
   else if (temp >= TEMP_MAX) result.tempError = `Nhiệt độ ngoài dải đo (${temp} °C) – cảm biến có thể lỗi`;
   else result.temp = round1(temp);
 
-  result.ok = !result.tdsError && !result.tempError;
+  result.ok = !result.tdsError && !result.turbError && !result.tempError;
   return result;
 }
 
@@ -350,6 +413,12 @@ function validateReading(raw) {
 function classifyTds(tds, s) {
   if (tds < s.tdsWarn) return "safe";
   if (tds <= s.tdsMax) return "warning";
+  return "danger";
+}
+
+function classifyTurb(turb, s) {
+  if (turb < s.turbWarn) return "safe";
+  if (turb <= s.turbMax) return "warning";
   return "danger";
 }
 
@@ -370,6 +439,15 @@ function tdsSubIndex(tds, s) {
   return lerp(tds, s.tdsMax, s.tdsMax * 2, 45, 0);
 }
 
+/** Chỉ số phụ Độ đục NTU (0–100): ≤ ½ ngưỡng cảnh báo = 100, giảm dần theo ngưỡng NTU */
+function turbSubIndex(turb, s) {
+  const half = s.turbWarn / 2;
+  if (turb <= half) return 100;
+  if (turb <= s.turbWarn) return lerp(turb, half, s.turbWarn, 100, 75);
+  if (turb <= s.turbMax) return lerp(turb, s.turbWarn, s.turbMax, 75, 45);
+  return lerp(turb, s.turbMax, Math.min(CONFIG.SENSOR_RANGE.TURB_MAX, s.turbMax * 3), 45, 0);
+}
+
 /** Chỉ số phụ Nhiệt độ (0–100): vùng lý tưởng 20 °C → (tối đa − 4 °C, tối đa 28 °C) */
 function tempSubIndex(temp, s) {
   const idealMin = 20;
@@ -381,16 +459,22 @@ function tempSubIndex(temp, s) {
 }
 
 /**
- * WQI = 0.7 × Q_TDS + 0.3 × Q_Nhiệt độ
- * Quy tắc giới hạn trần: TDS nguy hiểm → WQI ≤ 39; nhiệt độ vượt ngưỡng → WQI ≤ 59
+ * WQI = 0.45 × Q_TDS + 0.35 × Q_Độ đục + 0.20 × Q_Nhiệt độ
+ * Quy tắc giới hạn trần: TDS hoặc Độ đục nguy hiểm → WQI ≤ 39; nhiệt độ vượt ngưỡng → WQI ≤ 59
  */
-function calculateWQI(tds, temp, s) {
+function calculateWQI(tds, turb, temp, s) {
   const qTds = tdsSubIndex(tds, s);
+  const qTurb = turbSubIndex(turb, s);
   const qTemp = tempSubIndex(temp, s);
-  let wqi = 0.7 * qTds + 0.3 * qTemp;
-  if (classifyTds(tds, s) === "danger") wqi = Math.min(wqi, 39);
+  let wqi = 0.45 * qTds + 0.35 * qTurb + 0.2 * qTemp;
+  if (classifyTds(tds, s) === "danger" || classifyTurb(turb, s) === "danger") wqi = Math.min(wqi, 39);
   if (classifyTemp(temp, s) === "danger") wqi = Math.min(wqi, 59);
-  return { value: Math.round(clamp(wqi, 0, 100)), qTds: Math.round(qTds), qTemp: Math.round(qTemp) };
+  return {
+    value: Math.round(clamp(wqi, 0, 100)),
+    qTds: Math.round(qTds),
+    qTurb: Math.round(qTurb),
+    qTemp: Math.round(qTemp),
+  };
 }
 
 function rateWQI(value) {
@@ -400,12 +484,19 @@ function rateWQI(value) {
   return { label: "Nguy hiểm", state: "danger" };
 }
 
-/** Gom toàn bộ đánh giá cho một mẫu đo */
-function evaluateReading(tds, temp, s = state.settings) {
+/**
+ * Đánh giá trạng thái tổng thể khớp với logic ESP32:
+ *  - NGUY HIỂM: TDS > tdsMax (600) HOẶC Độ đục > turbMax (500)
+ *  - CẢNH BÁO : TDS >= tdsWarn (300) HOẶC Độ đục >= turbWarn (100) (khi chưa nguy hiểm)
+ *  - AN TOÀN  : Các trường hợp còn lại
+ */
+function evaluateReading(tds, turb, temp, s = state.settings) {
   const tdsLevel = classifyTds(tds, s);
+  const turbLevel = classifyTurb(turb, s);
   const tempLevel = classifyTemp(temp, s);
-  const wqi = calculateWQI(tds, temp, s);
-  return { tds, temp, tdsLevel, tempLevel, wqi, rating: rateWQI(wqi.value), overall: worstLevel(tdsLevel, tempLevel) };
+  const wqi = calculateWQI(tds, turb, temp, s);
+  const overall = worstLevel(tdsLevel, turbLevel);
+  return { tds, turb, temp, tdsLevel, turbLevel, tempLevel, wqi, rating: rateWQI(wqi.value), overall };
 }
 
 /* ============================================================================
@@ -420,7 +511,7 @@ function addStat(stat, value) {
 }
 
 function resetSession() {
-  state.stats = { tds: createStat(), temp: createStat() };
+  state.stats = { tds: createStat(), turb: createStat(), temp: createStat() };
   state.chartBuffer = [];
   state.sessionStartedAt = new Date();
 }
@@ -430,6 +521,7 @@ function resetSession() {
  * ========================================================================== */
 
 let liveChart = null;
+let turbChart = null;
 
 /** Plugin vẽ vùng màu ngưỡng TDS (trục trái) và vạch nhiệt độ tối đa (trục phải) */
 const thresholdZonePlugin = {
@@ -480,21 +572,76 @@ const thresholdZonePlugin = {
   },
 };
 
+/** Plugin vẽ vùng màu ngưỡng Độ đục (NTU) cho biểu đồ riêng */
+const turbThresholdZonePlugin = {
+  id: "turbThresholdZones",
+  beforeDatasetsDraw(chart) {
+    const { ctx, chartArea, scales } = chart;
+    const yTurb = scales.y;
+    if (!chartArea || !yTurb) return;
+
+    const s = state.settings;
+    const { left, right, top, bottom } = chartArea;
+    const width = right - left;
+
+    const band = (from, to, color) => {
+      const y1 = clamp(yTurb.getPixelForValue(to), top, bottom);
+      const y2 = clamp(yTurb.getPixelForValue(from), top, bottom);
+      if (y2 - y1 > 0) {
+        ctx.fillStyle = color;
+        ctx.fillRect(left, y1, width, y2 - y1);
+      }
+    };
+
+    const line = (y, color, text) => {
+      if (y < top || y > bottom) return;
+      ctx.strokeStyle = color;
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = color;
+      ctx.font = "600 10px 'JetBrains Mono', monospace";
+      ctx.textAlign = "left";
+      ctx.fillText(text, left + 6, y - 4);
+    };
+
+    ctx.save();
+    band(yTurb.min, s.turbWarn, "rgba(34, 197, 94, 0.07)");
+    band(s.turbWarn, s.turbMax, "rgba(245, 179, 1, 0.08)");
+    band(s.turbMax, yTurb.max, "rgba(255, 77, 79, 0.08)");
+    line(yTurb.getPixelForValue(s.turbWarn), "rgba(245, 179, 1, 0.75)", `Cảnh báo ${s.turbWarn} NTU`);
+    line(yTurb.getPixelForValue(s.turbMax), "rgba(255, 77, 79, 0.8)", `Nguy hiểm ${s.turbMax} NTU`);
+    ctx.restore();
+  },
+};
+
 /** Màu điểm dữ liệu: đổi sang vàng/đỏ khi giá trị vượt ngưỡng */
 function pointColor(context, kind) {
   if (context.type !== "data" || typeof context.raw !== "number") return SERIES_COLORS[kind];
-  const level = kind === "tds" ? classifyTds(context.raw, state.settings) : classifyTemp(context.raw, state.settings);
+  const level =
+    kind === "tds"
+      ? classifyTds(context.raw, state.settings)
+      : kind === "turb"
+      ? classifyTurb(context.raw, state.settings)
+      : classifyTemp(context.raw, state.settings);
   return level === "safe" ? SERIES_COLORS[kind] : LEVEL_COLORS[level];
 }
 
-function tdsAreaFill(context) {
+function areaFill(context, rgb) {
   const { ctx, chartArea } = context.chart;
-  if (!chartArea) return "rgba(56, 189, 248, 0.12)";
+  if (!chartArea) return `rgba(${rgb}, 0.12)`;
   const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-  g.addColorStop(0, "rgba(56, 189, 248, 0.22)");
-  g.addColorStop(1, "rgba(56, 189, 248, 0)");
+  g.addColorStop(0, `rgba(${rgb}, 0.22)`);
+  g.addColorStop(1, `rgba(${rgb}, 0)`);
   return g;
 }
+
+const tdsAreaFill = (context) => areaFill(context, "56, 189, 248");
+const turbAreaFill = (context) => areaFill(context, "45, 212, 191");
 
 function initChart() {
   if (typeof Chart === "undefined") {
@@ -589,27 +736,96 @@ function initChart() {
     plugins: [thresholdZonePlugin],
   });
 
+  // Biểu đồ 2: Độ đục riêng (thang đo NTU 0–3000)
+  turbChart = new Chart(dom.turbChart.getContext("2d"), {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [
+        {
+          ...commonDataset,
+          label: "Độ đục",
+          borderColor: SERIES_COLORS.turb,
+          backgroundColor: turbAreaFill,
+          fill: "origin",
+          pointBackgroundColor: (c) => pointColor(c, "turb"),
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 300 },
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(8, 14, 26, 0.95)",
+          borderColor: "rgba(148, 163, 184, 0.25)",
+          borderWidth: 1,
+          padding: 10,
+          titleColor: "#e6edf7",
+          bodyColor: "#cbd5e1",
+          callbacks: {
+            label: (item) => ` Độ đục: ${item.formattedValue} NTU`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { color: gridColor },
+          ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 6 },
+        },
+        y: {
+          type: "linear",
+          position: "left",
+          min: 0,
+          grid: { color: gridColor },
+          title: { display: true, text: "Độ đục (NTU)", color: SERIES_COLORS.turb },
+          ticks: { color: SERIES_COLORS.turb },
+        },
+      },
+    },
+    plugins: [turbThresholdZonePlugin],
+  });
+
   updateChartScales();
 }
 
 /** Cập nhật dải trục tung theo ngưỡng đang cấu hình */
 function updateChartScales() {
-  if (!liveChart) return;
   const s = state.settings;
-  liveChart.options.scales.yTds.suggestedMax = Math.ceil((s.tdsMax * 1.3) / 50) * 50;
-  liveChart.options.scales.yTemp.suggestedMin = Math.floor(s.tempMax - 14);
-  liveChart.options.scales.yTemp.suggestedMax = Math.ceil(s.tempMax + 4);
-  liveChart.update("none");
+  if (liveChart) {
+    liveChart.options.scales.yTds.suggestedMax = Math.ceil((s.tdsMax * 1.3) / 50) * 50;
+    liveChart.options.scales.yTemp.suggestedMin = Math.floor(s.tempMax - 14);
+    liveChart.options.scales.yTemp.suggestedMax = Math.ceil(s.tempMax + 4);
+    liveChart.update("none");
+  }
+  if (turbChart) {
+    turbChart.options.scales.y.suggestedMax = Math.min(
+      CONFIG.SENSOR_RANGE.TURB_MAX,
+      Math.ceil((s.turbMax * 1.4) / 50) * 50
+    );
+    turbChart.update("none");
+  }
 }
 
-/** Vẽ lại biểu đồ từ bộ đệm (bỏ qua khi đang tạm dừng) */
+/** Vẽ lại cả 2 biểu đồ từ bộ đệm (bỏ qua khi đang tạm dừng) */
 function renderChart() {
-  if (!liveChart || state.chartPaused) return;
+  if (state.chartPaused) return;
   const buffer = state.chartBuffer;
-  liveChart.data.labels = buffer.map((p) => p.label);
-  liveChart.data.datasets[0].data = buffer.map((p) => p.tds);
-  liveChart.data.datasets[1].data = buffer.map((p) => p.temp);
-  liveChart.update();
+  const labels = buffer.map((p) => p.label);
+  if (liveChart) {
+    liveChart.data.labels = labels;
+    liveChart.data.datasets[0].data = buffer.map((p) => p.tds);
+    liveChart.data.datasets[1].data = buffer.map((p) => p.temp);
+    liveChart.update();
+  }
+  if (turbChart) {
+    turbChart.data.labels = labels;
+    turbChart.data.datasets[0].data = buffer.map((p) => p.turb);
+    turbChart.update();
+  }
 }
 
 function toggleChartPause() {
@@ -620,17 +836,21 @@ function toggleChartPause() {
   dom.pauseChartBtn.querySelector(".icon-pause").hidden = paused;
   dom.pauseChartBtn.querySelector(".icon-play").hidden = !paused;
   dom.chartPausedBadge.hidden = !paused;
+  dom.turbChartPausedBadge.hidden = !paused;
   if (!paused) renderChart();
 }
 
 function clearChartSession() {
   resetSession();
   renderChart();
-  if (liveChart && state.chartPaused) {
+  if (state.chartPaused) {
     // Khi đang tạm dừng vẫn xóa hình đang hiển thị
-    liveChart.data.labels = [];
-    liveChart.data.datasets.forEach((d) => (d.data = []));
-    liveChart.update();
+    [liveChart, turbChart].forEach((chart) => {
+      if (!chart) return;
+      chart.data.labels = [];
+      chart.data.datasets.forEach((d) => (d.data = []));
+      chart.update();
+    });
   }
   renderStats();
   logEvent("info", "Hệ thống", "Đã xóa biểu đồ và thống kê phiên đo, bắt đầu phiên mới");
@@ -737,6 +957,11 @@ function checkThresholdTransitions(ev) {
     warning: `TDS ở mức cảnh báo: ${ev.tds} ppm (≥ ${s.tdsWarn} ppm)`,
     danger: `TDS vượt ngưỡng tối đa: ${ev.tds} ppm (> ${s.tdsMax} ppm)`,
   });
+  handleLevelChange("turb", ev.turbLevel, "Độ đục", {
+    safe: `Độ đục trở về mức an toàn: ${ev.turb} NTU`,
+    warning: `Độ đục ở mức cảnh báo: ${ev.turb} NTU (≥ ${s.turbWarn} NTU)`,
+    danger: `Độ đục vượt ngưỡng tối đa: ${ev.turb} NTU (> ${s.turbMax} NTU)`,
+  });
   handleLevelChange("temp", ev.tempLevel, "Nhiệt độ", {
     safe: `Nhiệt độ trở về bình thường: ${ev.temp.toFixed(1)} °C`,
     warning: `Nhiệt độ gần ngưỡng tối đa: ${ev.temp.toFixed(1)} °C (ngưỡng ${s.tempMax} °C)`,
@@ -760,6 +985,7 @@ function setMarker(marker, value, min, max) {
 }
 
 const tdsScaleMax = () => state.settings.tdsMax * 1.5;
+const turbScaleMax = () => Math.min(CONFIG.SENSOR_RANGE.TURB_MAX, state.settings.turbMax * 1.6);
 const tempScaleMax = () => state.settings.tempMax + 8;
 
 /** Cập nhật nhãn ngưỡng & vùng màu thanh mức khi đổi cấu hình */
@@ -771,6 +997,22 @@ function renderThresholdUI() {
   dom.tdsBar.style.setProperty("--warn-at", `${(s.tdsWarn / tdsMaxScale) * 100}%`);
   dom.tdsBar.style.setProperty("--danger-at", `${(s.tdsMax / tdsMaxScale) * 100}%`);
 
+  const turbMaxScale = turbScaleMax();
+  dom.turbWarnLabel.textContent = s.turbWarn;
+  dom.turbMaxLabel.textContent = s.turbMax;
+  dom.turbBar.style.setProperty("--warn-at", `${clamp((s.turbWarn / turbMaxScale) * 100, 0, 100)}%`);
+  dom.turbBar.style.setProperty("--danger-at", `${clamp((s.turbMax / turbMaxScale) * 100, 0, 100)}%`);
+  dom.turbChartWarnText.textContent = s.turbWarn;
+  dom.turbChartMaxText.textContent = s.turbMax;
+
+  // Cập nhật nhãn quy tắc trên Status Banner
+  dom.ruleTdsWarn.textContent = s.tdsWarn;
+  dom.ruleTdsWarn2.textContent = s.tdsWarn;
+  dom.ruleTdsMax.textContent = s.tdsMax;
+  dom.ruleTurbWarn.textContent = s.turbWarn;
+  dom.ruleTurbWarn2.textContent = s.turbWarn;
+  dom.ruleTurbMax.textContent = s.turbMax;
+
   const tMin = CONFIG.TEMP_BAR_MIN;
   const tSpan = tempScaleMax() - tMin;
   const tempWarn = round1(s.tempMax - CONFIG.TEMP_WARN_MARGIN);
@@ -781,13 +1023,42 @@ function renderThresholdUI() {
   dom.tempBar.style.setProperty("--danger-at", `${clamp(((s.tempMax - tMin) / tSpan) * 100, 0, 100)}%`);
 }
 
-/** Cập nhật 3 thẻ KPI từ kết quả đánh giá */
+/** Cập nhật Status Banner tổng thể theo logic ESP32 */
+function renderStatusBanner(ev) {
+  const s = state.settings;
+  dom.statusBanner.dataset.state = ev.overall;
+  setPill(dom.overallBadge, ev.overall, OVERALL_LABELS[ev.overall]);
+
+  if (ev.overall === "danger") {
+    const reasons = [];
+    if (ev.tdsLevel === "danger") reasons.push(`TDS vượt ${s.tdsMax} ppm (${ev.tds} ppm)`);
+    if (ev.turbLevel === "danger") reasons.push(`Độ đục vượt ${s.turbMax} NTU (${ev.turb} NTU)`);
+    dom.overallDetail.textContent = `Cảnh báo nghiêm trọng: ${reasons.join(" · ")}`;
+  } else if (ev.overall === "warning") {
+    const reasons = [];
+    if (ev.tdsLevel === "warning") reasons.push(`TDS ở mức cảnh báo (${ev.tds} ppm)`);
+    if (ev.turbLevel === "warning") reasons.push(`Độ đục ở mức cảnh báo (${ev.turb} NTU)`);
+    dom.overallDetail.textContent = `Cần theo dõi chất lượng nước: ${reasons.join(" · ")}`;
+  } else {
+    dom.overallDetail.textContent = `Chất lượng nước đạt ngưỡng an toàn — TDS ${ev.tds} ppm · Độ đục ${ev.turb} NTU · Nhiệt độ ${ev.temp.toFixed(1)} °C`;
+  }
+}
+
+/** Cập nhật Status Banner + 4 thẻ KPI từ kết quả đánh giá */
 function renderReading(ev, timeText) {
+  renderStatusBanner(ev);
+
   // TDS
   dom.tdsCard.dataset.state = ev.tdsLevel;
   dom.tdsValue.textContent = ev.tds;
   setPill(dom.tdsBadge, ev.tdsLevel, TDS_LABELS[ev.tdsLevel]);
   setMarker(dom.tdsMarker, ev.tds, 0, tdsScaleMax());
+
+  // Độ đục (Turbidity)
+  dom.turbCard.dataset.state = ev.turbLevel;
+  dom.turbValue.textContent = ev.turb;
+  setPill(dom.turbBadge, ev.turbLevel, TURB_LABELS[ev.turbLevel]);
+  setMarker(dom.turbMarker, ev.turb, 0, turbScaleMax());
 
   // Nhiệt độ
   dom.tempCard.dataset.state = ev.tempLevel;
@@ -800,20 +1071,27 @@ function renderReading(ev, timeText) {
   dom.wqiValue.textContent = ev.wqi.value;
   setPill(dom.wqiBadge, ev.rating.state, ev.rating.label);
   dom.wqiGaugeFill.style.strokeDashoffset = String(GAUGE_CIRCUMFERENCE * (1 - ev.wqi.value / 100));
-  dom.wqiSubIndex.innerHTML = `Q<sub>TDS</sub> ${ev.wqi.qTds} · Q<sub>T</sub> ${ev.wqi.qTemp}`;
+  dom.wqiSubIndex.innerHTML = `Q<sub>TDS</sub> ${ev.wqi.qTds} · Q<sub>NTU</sub> ${ev.wqi.qTurb} · Q<sub>T</sub> ${ev.wqi.qTemp}`;
 
   if (timeText) {
     dom.tdsUpdated.textContent = timeText;
+    dom.turbUpdated.textContent = timeText;
     dom.tempUpdated.textContent = timeText;
   }
 }
 
 /** Hiển thị trạng thái lỗi cảm biến trên thẻ tương ứng */
 function renderSensorFault(kind) {
-  const card = kind === "tds" ? dom.tdsCard : dom.tempCard;
-  card.dataset.state = "fault";
-  (kind === "tds" ? dom.tdsValue : dom.tempValue).textContent = "ERR";
-  setPill(kind === "tds" ? dom.tdsBadge : dom.tempBadge, "fault", "Lỗi cảm biến");
+  const map = {
+    tds: { card: dom.tdsCard, val: dom.tdsValue, badge: dom.tdsBadge },
+    turb: { card: dom.turbCard, val: dom.turbValue, badge: dom.turbBadge },
+    temp: { card: dom.tempCard, val: dom.tempValue, badge: dom.tempBadge },
+  };
+  const target = map[kind];
+  if (!target) return;
+  target.card.dataset.state = "fault";
+  target.val.textContent = "ERR";
+  setPill(target.badge, "fault", "Lỗi cảm biến");
 }
 
 /** Min / Max / Avg của phiên đo hiện tại */
@@ -825,6 +1103,7 @@ function renderStats() {
     avgEl.textContent = has ? (stat.sum / stat.count).toFixed(digits) : "--";
   };
   fill(state.stats.tds, 0, dom.tdsStatMin, dom.tdsStatMax, dom.tdsStatAvg);
+  fill(state.stats.turb, 0, dom.turbStatMin, dom.turbStatMax, dom.turbStatAvg);
   fill(state.stats.temp, 1, dom.tempStatMin, dom.tempStatMax, dom.tempStatAvg);
   dom.sessionSamples.textContent = state.stats.tds.count;
   dom.sessionStartText.textContent = state.sessionStartedAt ? formatTime(state.sessionStartedAt) : "--:--:--";
@@ -838,6 +1117,8 @@ function addHistoryRecord(ev, now) {
     source: state.mode === "live" ? "Live Blynk" : "Mock Data",
     tds: ev.tds,
     tdsLabel: TDS_LABELS[ev.tdsLevel],
+    turb: ev.turb,
+    turbLabel: TURB_LABELS[ev.turbLevel],
     temp: ev.temp,
     tempLabel: TEMP_LABELS[ev.tempLevel],
     wqi: ev.wqi.value,
@@ -858,6 +1139,7 @@ function addHistoryRecord(ev, now) {
     createCell(record.time, "num"),
     createCell(record.source),
     createCell(record.tds, "num"),
+    createCell(record.turb, "num"),
     createCell(record.temp.toFixed(1), "num"),
     createCell(record.wqi, "num"),
     createCell(createPill(record.wqiLabel, record.wqiState)),
@@ -873,7 +1155,7 @@ function clearHistory() {
   state.history = [];
   state.recordSeq = 0;
   dom.historyCount.textContent = "0";
-  dom.historyBody.innerHTML = '<tr class="empty-row"><td colspan="8">Đã xóa lịch sử. Đang chờ dữ liệu đo mới...</td></tr>';
+  dom.historyBody.innerHTML = '<tr class="empty-row"><td colspan="9">Đã xóa lịch sử. Đang chờ dữ liệu đo mới...</td></tr>';
   logEvent("info", "Hệ thống", "Đã xóa bảng lịch sử đo");
 }
 
@@ -921,11 +1203,18 @@ function exportHistoryCsv() {
   }
 
   const headers = [
-    "STT", "Thời gian", "Nguồn dữ liệu", "TDS (ppm)", "Trạng thái TDS",
-    "Nhiệt độ (°C)", "Trạng thái nhiệt độ", "WQI (0-100)", "Đánh giá WQI", "Trạng thái tổng",
+    "STT", "Thời gian", "Nguồn dữ liệu",
+    "TDS (ppm)", "Trạng thái TDS",
+    "Độ đục (NTU)", "Trạng thái độ đục",
+    "Nhiệt độ (°C)", "Trạng thái nhiệt độ",
+    "WQI (0-100)", "Đánh giá WQI", "Trạng thái tổng",
   ];
   const rows = state.history.map((r) => [
-    r.seq, r.time, r.source, r.tds, r.tdsLabel, r.temp.toFixed(1), r.tempLabel, r.wqi, r.wqiLabel, r.overallLabel,
+    r.seq, r.time, r.source,
+    r.tds, r.tdsLabel,
+    r.turb, r.turbLabel,
+    r.temp.toFixed(1), r.tempLabel,
+    r.wqi, r.wqiLabel, r.overallLabel,
   ]);
 
   // BOM UTF-8 giúp Excel hiển thị đúng tiếng Việt
@@ -951,10 +1240,15 @@ function exportHistoryCsv() {
 
 /** Trả về chuỗi lỗi nếu cấu hình không hợp lệ, null nếu hợp lệ */
 function validateSettings(s) {
-  if (![s.tdsWarn, s.tdsMax, s.tempMax].every(Number.isFinite)) return "Vui lòng nhập đầy đủ các giá trị số.";
+  if (![s.tdsWarn, s.tdsMax, s.turbWarn, s.turbMax, s.tempMax].every(Number.isFinite)) {
+    return "Vui lòng nhập đầy đủ các giá trị số.";
+  }
   if (s.tdsWarn < 1) return "Ngưỡng cảnh báo TDS phải ≥ 1 ppm.";
   if (s.tdsMax <= s.tdsWarn) return "Ngưỡng TDS tối đa phải lớn hơn ngưỡng cảnh báo.";
   if (s.tdsMax > CONFIG.SENSOR_RANGE.TDS_MAX) return `Ngưỡng TDS tối đa không vượt quá ${CONFIG.SENSOR_RANGE.TDS_MAX} ppm.`;
+  if (s.turbWarn < 1) return "Ngưỡng cảnh báo Độ đục phải ≥ 1 NTU.";
+  if (s.turbMax <= s.turbWarn) return "Ngưỡng Độ đục tối đa phải lớn hơn ngưỡng cảnh báo.";
+  if (s.turbMax > CONFIG.SENSOR_RANGE.TURB_MAX) return `Ngưỡng Độ đục tối đa không vượt quá ${CONFIG.SENSOR_RANGE.TURB_MAX} NTU.`;
   if (s.tempMax < 1 || s.tempMax > 80) return "Nhiệt độ tối đa phải trong khoảng 1 – 80 °C.";
   return null;
 }
@@ -965,6 +1259,8 @@ function loadSettings() {
   const merged = {
     tdsWarn: Number(saved.tdsWarn),
     tdsMax: Number(saved.tdsMax),
+    turbWarn: saved.turbWarn !== undefined ? Number(saved.turbWarn) : DEFAULT_SETTINGS.turbWarn,
+    turbMax: saved.turbMax !== undefined ? Number(saved.turbMax) : DEFAULT_SETTINGS.turbMax,
     tempMax: Number(saved.tempMax),
     soundEnabled: Boolean(saved.soundEnabled),
   };
@@ -975,9 +1271,13 @@ function fillSettingsForm() {
   const s = state.settings;
   dom.inputTdsWarn.value = s.tdsWarn;
   dom.inputTdsMax.value = s.tdsMax;
+  dom.inputTurbWarn.value = s.turbWarn;
+  dom.inputTurbMax.value = s.turbMax;
   dom.inputTempMax.value = s.tempMax;
   dom.soundToggle.checked = s.soundEnabled;
-  [dom.inputTdsWarn, dom.inputTdsMax, dom.inputTempMax].forEach((el) => el.removeAttribute("aria-invalid"));
+  [dom.inputTdsWarn, dom.inputTdsMax, dom.inputTurbWarn, dom.inputTurbMax, dom.inputTempMax].forEach((el) =>
+    el.removeAttribute("aria-invalid")
+  );
 }
 
 let settingsMsgTimer = null;
@@ -997,7 +1297,7 @@ function applySettings(next, message) {
   updateChartScales();
 
   if (state.lastReading) {
-    const ev = evaluateReading(state.lastReading.tds, state.lastReading.temp);
+    const ev = evaluateReading(state.lastReading.tds, state.lastReading.turb, state.lastReading.temp);
     renderReading(ev);
     checkThresholdTransitions(ev);
   }
@@ -1005,26 +1305,27 @@ function applySettings(next, message) {
   logEvent(
     "info",
     "Cấu hình",
-    `Ngưỡng mới: TDS cảnh báo ${next.tdsWarn} ppm, TDS tối đa ${next.tdsMax} ppm, nhiệt độ tối đa ${next.tempMax} °C`
+    `Ngưỡng mới: TDS ${next.tdsWarn}/${next.tdsMax} ppm, Độ đục ${next.turbWarn}/${next.turbMax} NTU, nhiệt độ tối đa ${next.tempMax} °C`
   );
   showSettingsMsg(message, "success");
 }
 
 function handleSettingsSubmit(event) {
   event.preventDefault();
+  const inputs = [dom.inputTdsWarn, dom.inputTdsMax, dom.inputTurbWarn, dom.inputTurbMax, dom.inputTempMax];
   const candidate = {
     ...state.settings,
     tdsWarn: Math.round(Number(dom.inputTdsWarn.value)),
     tdsMax: Math.round(Number(dom.inputTdsMax.value)),
+    turbWarn: Math.round(Number(dom.inputTurbWarn.value)),
+    turbMax: Math.round(Number(dom.inputTurbMax.value)),
     tempMax: round1(Number(dom.inputTempMax.value)),
   };
   // Input rỗng → Number("") = 0, coi là thiếu dữ liệu
-  if (!dom.inputTdsWarn.value || !dom.inputTdsMax.value || !dom.inputTempMax.value) candidate.tdsWarn = NaN;
+  if (inputs.some((el) => !el.value)) candidate.tdsWarn = NaN;
 
   const error = validateSettings(candidate);
-  [dom.inputTdsWarn, dom.inputTdsMax, dom.inputTempMax].forEach((el) =>
-    el.setAttribute("aria-invalid", String(Boolean(error)))
-  );
+  inputs.forEach((el) => el.setAttribute("aria-invalid", String(Boolean(error))));
   if (error) {
     showSettingsMsg(error, "error");
     return;
@@ -1048,14 +1349,15 @@ function handleSoundToggle() {
  * ========================================================================== */
 
 /** Xử lý một mẫu hợp lệ: thống kê, biểu đồ, thẻ KPI, lịch sử, cảnh báo */
-function processReading(tds, temp, now) {
-  const ev = evaluateReading(tds, temp);
-  state.lastReading = { tds, temp };
+function processReading(tds, turb, temp, now) {
+  const ev = evaluateReading(tds, turb, temp);
+  state.lastReading = { tds, turb, temp };
 
   addStat(state.stats.tds, tds);
+  addStat(state.stats.turb, turb);
   addStat(state.stats.temp, temp);
 
-  state.chartBuffer.push({ label: formatTime(now), tds, temp });
+  state.chartBuffer.push({ label: formatTime(now), tds, turb, temp });
   if (state.chartBuffer.length > CONFIG.MAX_CHART_POINTS) state.chartBuffer.shift();
 
   renderChart();
@@ -1087,6 +1389,12 @@ async function pollData() {
     } else {
       clearFault("sensor:tds", "Cảm biến TDS", "Cảm biến TDS hoạt động bình thường trở lại");
     }
+    if (v.turbError) {
+      raiseFault("sensor:turb", "error", "Cảm biến độ đục", v.turbError);
+      renderSensorFault("turb");
+    } else {
+      clearFault("sensor:turb", "Cảm biến độ đục", "Cảm biến độ đục hoạt động bình thường trở lại");
+    }
     if (v.tempError) {
       raiseFault("sensor:temp", "error", "Cảm biến nhiệt", v.tempError);
       renderSensorFault("temp");
@@ -1094,7 +1402,7 @@ async function pollData() {
       clearFault("sensor:temp", "Cảm biến nhiệt", "Cảm biến nhiệt độ hoạt động bình thường trở lại");
     }
 
-    if (v.ok) processReading(v.tds, v.temp, now);
+    if (v.ok) processReading(v.tds, v.turb, v.temp, now);
   } catch (err) {
     if (modeAtStart === state.mode) {
       const message = err.name === "AbortError" ? `Blynk không phản hồi sau ${CONFIG.FETCH_TIMEOUT_MS / 1000}s` : err.message;
@@ -1131,7 +1439,7 @@ function setMode(mode, { silent = false } = {}) {
       "info",
       "Hệ thống",
       mode === "live"
-        ? `Chuyển sang Live Blynk (${BLYNK_SERVER}, ${PIN_TDS}: TDS, ${PIN_TEMP}: Nhiệt độ)`
+        ? `Chuyển sang Live Blynk (${BLYNK_SERVER}, ${PIN_TDS}: TDS, ${PIN_TEMP}: Nhiệt độ, ${PIN_TURB}: Độ đục)`
         : "Chuyển sang Mock Data (dữ liệu giả lập)"
     );
   }

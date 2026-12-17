@@ -19,6 +19,7 @@
 
   /* Màu nhấn */
   --cyan: #38bdf8;
+  --teal: #2dd4bf;
   --orange: #fb923c;
 
   /* Màu trạng thái dạng RGB để dùng với alpha */
@@ -323,10 +324,107 @@ body {
   outline-offset: 2px;
 }
 
+/* ==================== STATUS BANNER TỔNG THỂ ==================== */
+.status-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  padding: 14px 20px;
+  border-color: rgba(var(--s-rgb), 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 0 24px -10px rgba(var(--s-rgb), 0.55),
+    0 16px 32px -20px rgba(0, 0, 0, 0.85);
+  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+}
+
+.status-banner[data-state="idle"] {
+  border-color: var(--line);
+}
+
+.status-banner[data-state="danger"] {
+  animation: neonPulse 1.6s ease-in-out infinite;
+}
+
+.banner-left {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.banner-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgb(var(--s-rgb));
+  box-shadow: 0 0 10px rgba(var(--s-rgb), 0.9);
+}
+
+.status-banner[data-state="danger"] .banner-dot {
+  animation: blink 0.9s steps(2, start) infinite;
+}
+
+.banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.banner-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.banner-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.banner-detail {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.banner-rules {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--inset);
+  font-size: 0.72rem;
+  color: var(--text-2);
+}
+
+.banner-rules span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.banner-rules b {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* ==================== THẺ KPI ==================== */
 .kpi-grid {
   display: grid;
-  grid-template-columns: 1.05fr 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 
@@ -441,6 +539,11 @@ body {
 .icon-tds {
   color: var(--cyan);
   background: rgba(56, 189, 248, 0.14);
+}
+
+.icon-turb {
+  color: var(--teal);
+  background: rgba(45, 212, 191, 0.14);
 }
 
 .icon-temp {
@@ -781,6 +884,12 @@ body {
 }
 
 /* ==================== BIỂU ĐỒ ==================== */
+.charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 20px;
+}
+
 .legend-chips {
   display: flex;
   gap: 6px;
@@ -807,6 +916,10 @@ body {
 
 .chip-tds::before {
   background: var(--cyan);
+}
+
+.chip-turb::before {
+  background: var(--teal);
 }
 
 .chip-temp::before {
@@ -1107,17 +1220,9 @@ body {
   }
 }
 
-@media (max-width: 1180px) {
-  .kpi-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .wqi-card {
-    grid-column: 1 / -1;
-  }
-
-  .wqi-body {
-    justify-content: flex-start;
+@media (max-width: 1080px) {
+  .charts-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -1139,12 +1244,21 @@ body {
 
   .main,
   .kpi-grid,
+  .charts-grid,
   .ops-grid {
     gap: 14px;
   }
 
   .kpi-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .status-banner {
+    padding: 14px 16px;
+  }
+
+  .banner-rules {
+    width: 100%;
   }
 
   .topbar {
